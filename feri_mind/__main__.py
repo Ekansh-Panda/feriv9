@@ -11,6 +11,7 @@ if hasattr(sys.stderr, "reconfigure"):
 
 from .loop import TurnLoop
 from .protocol import STOP, main_stdio, set_mode
+from .reflect import run_reflection
 from .util import load_config
 
 
@@ -43,10 +44,19 @@ def main() -> None:
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--stdio", action="store_true", help="Run JSON-lines stdio protocol")
     group.add_argument("--cli", action="store_true", help="Run interactive terminal chat")
+    group.add_argument("--reflect", action="store_true", help="Run offline reflection and forgetting pass")
+    parser.add_argument("--force", action="store_true", help="Force reflection even below importance threshold")
     args = parser.parse_args()
 
     cfg = load_config()
     loop = TurnLoop(cfg)
+
+    if args.reflect:
+        res = run_reflection(
+            cfg, loop.memory, loop.graph, loop.provider, loop.audit, loop.budget, force=args.force
+        )
+        print(res.get("message", ""))
+        return
 
     if args.cli:
         run_cli(loop)

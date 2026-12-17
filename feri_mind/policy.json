@@ -1,6 +1,6 @@
 {
   "floors": ["pay", "credentials", "delete", "send_as_user", "install", "self_modify", "shell", "browser", "desktop"],
-  "allow": ["memory.recall", "memory.remember", "say", "time.now"],
+  "allow": ["memory.recall", "memory.remember", "memory.reflect", "say", "time.now"],
   "default": "deny",
   "max_steps": 8
 }

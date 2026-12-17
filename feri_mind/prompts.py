@@ -28,6 +28,16 @@ USER: {user_text}
 FERI: {feri_text}"""
 
 
+REFLECTION_QUESTIONS_PROMPT = """Given these recent memories, list 3 salient questions about the user's patterns, goals, or preferences. Return ONLY JSON: {{"questions":[...]}}
+MEMORIES:
+{memories}"""
+
+REFLECTION_INSIGHT_PROMPT = """Answer in one sentence citing which memories support it. Return ONLY JSON: {{"insight":"...","source_ids":[...]}}
+QUESTION: {question}
+MEMORIES:
+{context}"""
+
+
 def _read_text(path: Path) -> str:
     try:
         return path.read_text(encoding="utf-8").strip()

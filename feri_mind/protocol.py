@@ -61,7 +61,15 @@ def main_stdio(handle_turn, handle_command, on_startup=None, on_shutdown=None) -
             worker = threading.Thread(target=handle_turn, args=(ev,), daemon=True)
             worker.start()
         elif t == "command":
-            handle_command(ev)
+            if str(ev.get("name", "")).strip().lower() == "reflect":
+                if worker and worker.is_alive():
+                    emit({"type": "error", "id": ev.get("id"), "message": "busy, /stop first"})
+                    continue
+                STOP.clear()
+                worker = threading.Thread(target=handle_command, args=(ev,), daemon=True)
+                worker.start()
+            else:
+                handle_command(ev)
         elif t == "shutdown":
             STOP.set()
             if worker and worker.is_alive():

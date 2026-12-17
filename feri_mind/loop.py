@@ -11,6 +11,7 @@ from .policy import BudgetGovernor, PolicyGateway
 from .prompts import EXTRACTION_PROMPT, build_system_prompt
 from .protocol import STOP, emit
 from .provider import resolve_provider
+from .reflect import run_reflection
 from .util import now_iso, setup_logging
 
 TOOL_RE = re.compile(r"```json\s*(\{.*?\})\s*```", re.S)
@@ -293,4 +294,23 @@ class TurnLoop:
             query = str(args.get("query", "")) if isinstance(args, dict) else ""
             self.memory.forget(query)
             emit({"type": "memory_view", "items": self.memory.view_items()})
+            self.emit_status()
+        elif name == "reflect":
+            msg_id = str(ev.get("id", "reflect"))
+            emit({"type": "state", "state": "thinking"})
+            res = run_reflection(
+                self.cfg,
+                self.memory,
+                self.graph,
+                self.provider,
+                self.audit,
+                self.budget,
+                force=True,
+            )
+            text = res.get("message", "Done reflecting.")
+            if res.get("insight_texts"):
+                text = "Insights:\n" + "\n".join(f"- {t}" for t in res["insight_texts"]) + f"\n({text})"
+            final_text = self._emit_say(text, msg_id)
+            emit({"type": "message_done", "id": msg_id, "text": final_text})
+            emit({"type": "state", "state": "idle"})
             self.emit_status()

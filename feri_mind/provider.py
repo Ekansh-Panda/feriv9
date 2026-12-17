@@ -85,6 +85,23 @@ class MockProvider:
         last = self._last_user_text(messages).strip()
         low = last.lower()
 
+        if "list 3 salient questions" in last:
+            return json.dumps({
+                "questions": [
+                    "What are Ekansh's main exam goals?",
+                    "What is Ekansh building right now?",
+                    "How does Ekansh prefer feedback?",
+                ]
+            })
+
+        if "Answer in one sentence citing" in last:
+            import re as _re
+            ids = _re.findall(r"\[id:([a-zA-Z0-9_-]+)\]", last)
+            return json.dumps({
+                "insight": "Ekansh focuses on IIIT-H UGEE 2027, board exams, and building Feri.",
+                "source_ids": ids[:2],
+            })
+
         if "Extract memory from this exchange" in last:
             user_line = ""
             for ln in last.splitlines():

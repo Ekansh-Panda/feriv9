@@ -190,6 +190,23 @@ class MemoryStore:
             _rewrite_jsonl(self.facts_path, all_facts)
         return count
 
+    def archive_episodes(self, ep_ids: set[str]) -> int:
+        if not ep_ids or not self.episodes_path.exists():
+            return 0
+        all_eps = self.load_episodes()
+        keep = []
+        archived = 0
+        archive_path = self.workspace_dir / "archive.jsonl"
+        for ep in all_eps:
+            if ep.get("id") in ep_ids:
+                append_jsonl(archive_path, ep)
+                archived += 1
+            else:
+                keep.append(ep)
+        if archived > 0:
+            _rewrite_jsonl(self.episodes_path, keep)
+        return archived
+
     def _strengthen_episodes(self, recalled_ep_ids: set[str], all_episodes: list[dict]) -> None:
         if not recalled_ep_ids or not self.episodes_path.exists():
             return
