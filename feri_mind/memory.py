@@ -316,6 +316,9 @@ class MemoryStore:
         max_ppr = max(ppr_scores.values()) if ppr_scores else 0.0
         use_ppr = max_ppr > 0.0
 
+        if max_bm25 <= 0.0 and not use_ppr:
+            return []
+
         scored = []
         for idx, cand in enumerate(candidates):
             bm25_norm = (raw_bm25[idx] / max_bm25) if max_bm25 > 0 else 0.0

@@ -9,6 +9,7 @@ if hasattr(sys.stdout, "reconfigure"):
 if hasattr(sys.stderr, "reconfigure"):
     sys.stderr.reconfigure(encoding="utf-8")
 
+from .eval import format_eval_report, run_eval
 from .loop import TurnLoop
 from .protocol import STOP, main_stdio, set_mode
 from .reflect import run_reflection
@@ -45,8 +46,14 @@ def main() -> None:
     group.add_argument("--stdio", action="store_true", help="Run JSON-lines stdio protocol")
     group.add_argument("--cli", action="store_true", help="Run interactive terminal chat")
     group.add_argument("--reflect", action="store_true", help="Run offline reflection and forgetting pass")
+    group.add_argument("--eval", action="store_true", help="Run deterministic LongMemEval-style eval harness")
     parser.add_argument("--force", action="store_true", help="Force reflection even below importance threshold")
     args = parser.parse_args()
+
+    if args.eval:
+        rc, report = run_eval()
+        print(format_eval_report(report))
+        sys.exit(rc)
 
     cfg = load_config()
     loop = TurnLoop(cfg)
