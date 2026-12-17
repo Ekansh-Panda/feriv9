@@ -1,0 +1,14 @@
+{
+  "base_url": "https://api.deepseek.com/v1",
+  "model": "deepseek-chat",
+  "api_key_env": "FERI_API_KEY",
+  "provider": "auto",
+  "max_tokens": 700,
+  "temperature": 0.7,
+  "max_steps": 8,
+  "daily_token_cap": 60000,
+  "price_per_mtok": 0.3,
+  "user_name": "Ekansh",
+  "recall_top_k": 6,
+  "recall_token_budget": 1200
+}

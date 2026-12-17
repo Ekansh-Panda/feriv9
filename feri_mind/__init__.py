@@ -1,0 +1,1 @@
+"""Feri mind package."""

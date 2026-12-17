@@ -1,0 +1,9 @@
+feri_face/target/
+__pycache__/
+*.pyc
+.pytest_cache/
+logs/
+workspace/usage.json
+workspace/episodes.jsonl
+workspace/facts.jsonl
+workspace/audit.jsonl
