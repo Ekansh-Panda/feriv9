@@ -5,6 +5,7 @@ from pathlib import Path
 import requests
 
 from .audit import AuditLogger
+from .graph import GraphStore
 from .memory import MemoryStore
 from .policy import BudgetGovernor, PolicyGateway
 from .prompts import EXTRACTION_PROMPT, build_system_prompt
@@ -42,6 +43,11 @@ class TurnLoop:
         self.logger = setup_logging()
         self.provider = resolve_provider(cfg)
         self.memory = MemoryStore(workspace_dir=workspace_dir)
+        self.graph = GraphStore(
+            workspace_dir=workspace_dir,
+            episodes=self.memory.load_episodes(),
+            facts=self.memory.load_facts(valid_only=False),
+        )
         self.audit = AuditLogger(workspace_dir=workspace_dir)
         self.policy = PolicyGateway()
         self.budget = BudgetGovernor(
@@ -116,7 +122,7 @@ class TurnLoop:
             query = str(args.get("query", ""))
             top_k = int(self.cfg.get("recall_top_k", 6))
             budget = int(self.cfg.get("recall_token_budget", 1200))
-            items = self.memory.recall(query, top_k=top_k, token_budget=budget)
+            items = self.memory.recall(query, top_k=top_k, token_budget=budget, graph=self.graph)
             return {"ok": True, "items": items}
         if name == "memory.remember":
             subj = str(args.get("subject", "")).strip()
@@ -146,7 +152,14 @@ class TurnLoop:
             self.logger.warning("Extraction LLM call failed: %s", type(e).__name__)
         if STOP.is_set():
             return tokens
-        self.memory.extract_and_store(raw, user_text, feri_text)
+        res = self.memory.extract_and_store(raw, user_text, feri_text)
+        if not res.get("fallback") and (res.get("facts") or res.get("triples") or res.get("aliases")):
+            self.graph.add_episode_graph(
+                res["episode"]["id"],
+                facts=res.get("facts"),
+                triples=res.get("triples"),
+                aliases=res.get("aliases"),
+            )
         return tokens
 
     def handle_turn(self, ev: dict) -> None:
@@ -168,6 +181,7 @@ class TurnLoop:
             user_text,
             top_k=int(self.cfg.get("recall_top_k", 6)),
             token_budget=int(self.cfg.get("recall_token_budget", 1200)),
+            graph=self.graph,
         )
         system_prompt = build_system_prompt(recalled_block=recalled_block)
         self.history.append({"role": "user", "content": user_text})

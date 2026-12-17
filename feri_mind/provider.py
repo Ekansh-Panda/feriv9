@@ -86,12 +86,46 @@ class MockProvider:
         low = last.lower()
 
         if "Extract memory from this exchange" in last:
+            user_line = ""
+            for ln in last.splitlines():
+                if ln.startswith("USER:"):
+                    user_line = ln[len("USER:"):].strip()
+                    break
+            ulow = user_line.lower()
+            if ulow.startswith("graph:"):
+                parts = [p.strip() for p in user_line[len("graph:"):].split("|")]
+                if len(parts) >= 3:
+                    return json.dumps({
+                        "episode_summary": f"{parts[0]} {parts[1]} {parts[2]}",
+                        "importance": 6,
+                        "emotion": "neutral",
+                        "facts": [],
+                        "triples": [{"s": parts[0], "p": parts[1], "o": "|".join(parts[2:])}],
+                        "aliases": [],
+                    })
+            if ulow.startswith("remember:"):
+                parts = [p.strip() for p in user_line[len("remember:"):].split("|")]
+                if len(parts) >= 3:
+                    subj, pred, obj = parts[0], parts[1], "|".join(parts[2:])
+                    return json.dumps({
+                        "episode_summary": f"{subj} {pred} {obj}",
+                        "importance": 7,
+                        "emotion": "neutral",
+                        "facts": [{"subject": subj, "predicate": pred, "object": obj, "importance": 7}],
+                        "triples": [{"s": subj, "p": pred, "o": obj}],
+                        "aliases": [],
+                    })
             return json.dumps({
                 "episode_summary": "Chatted briefly with Ekansh.",
                 "importance": 4,
                 "emotion": "neutral",
                 "facts": [],
+                "triples": [],
+                "aliases": [],
             })
+
+        if low.startswith("graph:"):
+            return f"Got it, {user_name}. Linked that in my memory graph."
 
         if low.startswith("remember:"):
             body = last[len("remember:"):].strip()

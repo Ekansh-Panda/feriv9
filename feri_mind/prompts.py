@@ -20,8 +20,10 @@ If you do not need a tool, just reply directly in plain text as Feri.
 
 EXTRACTION_PROMPT = """Extract memory from this exchange. Return ONLY JSON, no prose:
 {{"episode_summary":"one sentence","importance":1-10,"emotion":"neutral|happy|stressed|excited|sad",
- "facts":[{{"subject":"...","predicate":"...","object":"...","importance":1-10}}]}}
-Rules: facts are durable truths about the user or Feri, not chit-chat. Max 3 facts. If nothing durable, facts=[].
+ "facts":[{{"subject":"...","predicate":"...","object":"...","importance":1-10}}],
+ "triples":[{{"s":"...","p":"...","o":"..."}}],
+ "aliases":[{{"name":"...","same_as":"..."}}]}}
+Rules: facts = durable truths, max 3. triples = the same knowledge as graph edges (s,p,o are short noun phrases), max 5. aliases = only when two names clearly refer to the same thing (e.g. "Feri" and "the project"). If nothing durable: facts=[], triples=[], aliases=[].
 USER: {user_text}
 FERI: {feri_text}"""
 

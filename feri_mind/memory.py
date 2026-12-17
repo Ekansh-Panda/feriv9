@@ -6,6 +6,8 @@ import uuid
 from collections import Counter
 from pathlib import Path
 
+from .graph import entity_id, episode_node_id
+from .ppr import personalized_pagerank
 from .util import WORKSPACE_DIR, append_jsonl, atomic_write, now_iso
 
 
@@ -87,7 +89,13 @@ class MemoryStore:
         self.workspace_dir.mkdir(parents=True, exist_ok=True)
 
     def load_episodes(self) -> list[dict]:
-        return _load_jsonl(self.episodes_path)
+        eps = _load_jsonl(self.episodes_path)
+        for e in eps:
+            if "strength" not in e:
+                e["strength"] = 7.0
+            if "last_recalled" not in e:
+                e["last_recalled"] = None
+        return eps
 
     def load_facts(self, valid_only: bool = True) -> list[dict]:
         facts = _load_jsonl(self.facts_path)
@@ -118,6 +126,8 @@ class MemoryStore:
             "importance": imp,
             "emotion": emo,
             "tags": tags or [],
+            "strength": 7.0,
+            "last_recalled": None,
         }
         append_jsonl(self.episodes_path, ep)
         return ep
@@ -180,8 +190,77 @@ class MemoryStore:
             _rewrite_jsonl(self.facts_path, all_facts)
         return count
 
-    def recall(self, query: str, top_k: int = 6, token_budget: int = 1200) -> list[dict]:
-        facts = self.load_facts(valid_only=True)
+    def _strengthen_episodes(self, recalled_ep_ids: set[str], all_episodes: list[dict]) -> None:
+        if not recalled_ep_ids or not self.episodes_path.exists():
+            return
+        now = now_iso()
+        changed = False
+        for ep in all_episodes:
+            if ep.get("id") in recalled_ep_ids:
+                cur = float(ep.get("strength", 7.0))
+                ep["strength"] = round(min(90.0, cur * 1.5), 4)
+                ep["last_recalled"] = now
+                changed = True
+        if changed:
+            _rewrite_jsonl(self.episodes_path, all_episodes)
+
+    def _compute_ppr(self, query: str, episodes: list[dict], graph) -> dict[str, float]:
+        if graph is None:
+            return {}
+        nodes = graph.data.get("nodes", {})
+        entity_nodes = [(nid, n) for nid, n in nodes.items() if n.get("kind") == "entity"]
+        if not entity_nodes:
+            return {}
+
+        ent_docs = [
+            f"{n.get('name', '')} {' '.join(n.get('aliases', []))}".strip()
+            for _, n in entity_nodes
+        ]
+        ent_bm25 = BM25(ent_docs).scores(query)
+        max_ent = max(ent_bm25) if ent_bm25 else 0.0
+        if max_ent <= 0.0:
+            return {}
+
+        ranked_ents = sorted(
+            [(ent_bm25[i] / max_ent, entity_nodes[i][0], entity_nodes[i][1]) for i in range(len(entity_nodes)) if ent_bm25[i] > 0],
+            key=lambda x: x[0],
+            reverse=True,
+        )[:5]
+        if not ranked_ents:
+            return {}
+
+        n_eps = max(1, len(episodes))
+        reset: dict[str, float] = {}
+        for bm25_norm, nid, node in ranked_ents:
+            ep_count = len(node.get("episode_ids", []))
+            idf = math.log((n_eps + 1) / (ep_count + 1)) + 1.0
+            reset[nid] = bm25_norm * idf
+
+        if episodes:
+            ep_docs = [str(e.get("summary", "")).strip() for e in episodes]
+            ep_bm25 = BM25(ep_docs).scores(query)
+            max_ep = max(ep_bm25) if ep_bm25 else 0.0
+            if max_ep > 0.0:
+                for i, e in enumerate(episodes):
+                    if ep_bm25[i] > 0:
+                        pid = episode_node_id(str(e.get("id", "")))
+                        if pid in nodes:
+                            reset[pid] = reset.get(pid, 0.0) + 0.05 * (ep_bm25[i] / max_ep)
+
+        adj = graph.build_adjacency()
+        return personalized_pagerank(adj, reset, damping=0.5)
+
+    def recall(
+        self,
+        query: str,
+        top_k: int = 6,
+        token_budget: int = 1200,
+        graph=None,
+        strengthen: bool = True,
+    ) -> list[dict]:
+        qlow = query.lower()
+        include_superseded = any(k in qlow for k in ("original", "before", "used to"))
+        facts = self.load_facts(valid_only=not include_superseded)
         episodes = self.load_episodes()
 
         candidates = []
@@ -216,6 +295,10 @@ class MemoryStore:
         max_bm25 = max(raw_bm25) if raw_bm25 else 0.0
         now_dt = datetime.datetime.now(datetime.timezone.utc)
 
+        ppr_scores = self._compute_ppr(query, episodes, graph)
+        max_ppr = max(ppr_scores.values()) if ppr_scores else 0.0
+        use_ppr = max_ppr > 0.0
+
         scored = []
         for idx, cand in enumerate(candidates):
             bm25_norm = (raw_bm25[idx] / max_bm25) if max_bm25 > 0 else 0.0
@@ -223,12 +306,25 @@ class MemoryStore:
             age_hours = max(0.0, (now_dt - dt).total_seconds() / 3600.0)
             recency = math.exp(-age_hours / 72.0)
             imp = max(1.0, min(10.0, cand["importance"])) / 10.0
-            score = 0.5 * bm25_norm + 0.3 * recency + 0.2 * imp
+
+            if use_ppr:
+                if cand["kind"] == "episode":
+                    pid = episode_node_id(str(cand["item"].get("id", "")))
+                    ppr_norm = ppr_scores.get(pid, 0.0) / max_ppr
+                    score = 0.45 * ppr_norm + 0.25 * bm25_norm + 0.20 * recency + 0.10 * imp
+                else:
+                    subj_id = entity_id(str(cand["item"].get("subject", "")))
+                    ppr_norm = ppr_scores.get(subj_id, 0.0) / max_ppr
+                    score = 0.40 * bm25_norm + 0.25 * recency + 0.20 * imp + 0.15 * ppr_norm
+            else:
+                score = 0.5 * bm25_norm + 0.3 * recency + 0.2 * imp
+
             scored.append((score, cand))
 
         scored.sort(key=lambda x: x[0], reverse=True)
 
         selected = []
+        recalled_ep_ids = set()
         used_tokens = 0
         for score, cand in scored:
             if len(selected) >= top_k:
@@ -238,16 +334,23 @@ class MemoryStore:
             if used_tokens + tok > token_budget and selected:
                 break
             used_tokens += tok
+            if cand["kind"] == "episode" and cand["item"].get("id"):
+                recalled_ep_ids.add(cand["item"]["id"])
             selected.append({
+                "id": cand["item"].get("id", ""),
                 "kind": cand["kind"],
                 "text": cand["text"],
                 "ts": cand["ts"],
                 "score": round(score, 4),
             })
+
+        if strengthen and recalled_ep_ids:
+            self._strengthen_episodes(recalled_ep_ids, episodes)
+
         return selected
 
-    def format_recall_block(self, query: str, top_k: int = 6, token_budget: int = 1200) -> str:
-        items = self.recall(query, top_k=top_k, token_budget=token_budget)
+    def format_recall_block(self, query: str, top_k: int = 6, token_budget: int = 1200, graph=None) -> str:
+        items = self.recall(query, top_k=top_k, token_budget=token_budget, graph=graph)
         if not items:
             return ""
         return "\n".join(f"- [{it['kind']}] {it['text']}" for it in items)
@@ -298,8 +401,20 @@ class MemoryStore:
                                 importance=f.get("importance", 6),
                             )
                         )
-            return {"episode": ep, "facts": stored_facts, "fallback": False}
+            triples = obj.get("triples", [])
+            if not isinstance(triples, list):
+                triples = []
+            aliases = obj.get("aliases", [])
+            if not isinstance(aliases, list):
+                aliases = []
+            return {
+                "episode": ep,
+                "facts": stored_facts,
+                "triples": triples[:5],
+                "aliases": aliases,
+                "fallback": False,
+            }
         except Exception:
             summary = user_text[:120].strip() or "Brief exchange"
             ep = self.add_episode(summary=summary, raw=raw_pair, importance=5, emotion="neutral")
-            return {"episode": ep, "facts": [], "fallback": True}
+            return {"episode": ep, "facts": [], "triples": [], "aliases": [], "fallback": True}
